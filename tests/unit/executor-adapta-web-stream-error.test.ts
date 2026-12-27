@@ -42,12 +42,16 @@ function runIsolatedFixture(testRoot: string): Promise<FixtureResult> {
   delete childEnv.NODE_TEST_CONTEXT;
 
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--import", "tsx/esm", "--test", FIXTURE], {
-      cwd: REPO_ROOT,
-      env: childEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 90_000,
-    });
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx/esm", "--test", "--test-reporter=tap", FIXTURE],
+      {
+        cwd: REPO_ROOT,
+        env: childEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 90_000,
+      }
+    );
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -78,9 +82,9 @@ test("Adapta stream errors are sanitized in an isolated executor fixture", async
         `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`
     );
     assert.equal(result.signal, null);
-    assert.match(result.stdout, /ℹ tests 1/);
-    assert.match(result.stdout, /ℹ pass 1/);
-    assert.match(result.stdout, /ℹ fail 0/);
+    assert.match(result.stdout, /^# tests 1$/m);
+    assert.match(result.stdout, /^# pass 1$/m);
+    assert.match(result.stdout, /^# fail 0$/m);
     assert.doesNotMatch(result.stdout + result.stderr, new RegExp(SYNTHETIC_API_KEY_SECRET));
 
     assert.equal(process.env.DATA_DIR, originalDataDir);
