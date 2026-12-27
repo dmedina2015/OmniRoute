@@ -49,6 +49,31 @@ describe("pasted file content is not a command", () => {
     assert.equal(looksLikeShellCommand("FOO=1 npm test"), true);
   });
 
+  it("accepts macOS/Xcode and other dev CLI commands", () => {
+    assert.equal(looksLikeShellCommand("xcode-select -p"), true);
+    assert.equal(looksLikeShellCommand("xcodebuild -scheme PhotoBook build"), true);
+    assert.equal(looksLikeShellCommand("xcrun simctl list"), true);
+    assert.equal(looksLikeShellCommand("swift build"), true);
+    assert.equal(looksLikeShellCommand("widget-ctl inspect"), true);
+  });
+
+  it("still rejects pasted source code", () => {
+    assert.equal(looksLikeShellCommand("import Foundation\n@State var x = 0"), false);
+    assert.equal(looksLikeShellCommand('def hello():\n    print("hi")'), false);
+    assert.equal(looksLikeShellCommand('print("hi")'), false);
+  });
+
+  it("emits a tool call for a prose reply that ends with an xcode-select block", () => {
+    const reply =
+      "Vou começar pela primeira verificação: onde o toolchain aponta hoje.\n\n" +
+      "```bash\nxcode-select -p\n```";
+    const r = buildAdaptaToolAwareResult(reply, TOOLS);
+    assert.equal(r.toolCalls?.[0].function?.name, "shell");
+    assert.deepEqual(JSON.parse(r.toolCalls![0].function!.arguments!), {
+      command: "xcode-select -p",
+    });
+  });
+
   it("does not emit a tool call for pasted content", () => {
     const r = buildAdaptaToolAwareResult(
       "```bash\nOlá, tudo bem?\nSim, tudo bem e você?\n```",

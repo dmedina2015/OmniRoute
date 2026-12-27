@@ -423,10 +423,26 @@ const SHELL_COMMANDS = new Set(
    du free env printenv export unset set source shopt alias which type command test true false
    sleep time date uname whoami id groups sudo su systemctl service journalctl apt apt-get dnf
    yum pacman apk brew snap flatpak jq yq watch nohup timeout seq expr bc tree less more vi vim
-   nano code open xdg-open`
+   nano code open xdg-open clang clang++ gcc g++ gdb lldb xcode-select xcodebuild xcrun swift
+   swiftc swiftformat swiftlint simctl xctest plutil defaults osascript diskutil hdiutil launchctl
+   sips codesign security mdfind pbcopy pbpaste port mint tuist fastlane pod carthage
+   xcbeautify xcpretty`
     .split(/\s+/)
     .filter(Boolean)
 );
+
+/** Hyphenated executables (`xcode-select`, `apt-get`, `docker-compose`, …). */
+const HYPHENATED_COMMAND_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+/** A plausible bare executable name: lowercase ASCII identifier, no punctuation. */
+const COMMAND_NAME_RE = /^[a-z][a-z0-9._+-]*$/;
+
+function hasCliFlag(commandLine: string): boolean {
+  return commandLine
+    .trim()
+    .split(/\s+/)
+    .slice(1)
+    .some((arg) => /^--?[A-Za-z0-9]/.test(arg));
+}
 
 /** True when a fenced block plausibly is a shell command and not pasted file content. */
 export function looksLikeShellCommand(command: string): boolean {
@@ -437,5 +453,12 @@ export function looksLikeShellCommand(command: string): boolean {
   // Env-assignment prefix: FOO=bar cmd ...
   const withoutEnv = firstLine.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+/, "");
   const first = withoutEnv.split(/\s+/)[0] ?? "";
-  return SHELL_COMMANDS.has(first);
+  if (SHELL_COMMANDS.has(first)) return true;
+  // A hyphenated name is unambiguously an executable, not a pasted prose word.
+  // Live: `xcode-select -p` was dropped because the static allowlist only listed
+  // the commands seen so far, so the model's valid tool call never executed.
+  if (HYPHENATED_COMMAND_RE.test(first)) return true;
+  // Unknown single-word binaries still pass when invoked with a CLI flag
+  // (`xcodebuild -scheme App build`); pasted source/prose rarely looks like that.
+  return COMMAND_NAME_RE.test(first) && hasCliFlag(withoutEnv);
 }
