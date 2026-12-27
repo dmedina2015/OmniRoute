@@ -1,0 +1,59 @@
+# ──────────────────────────────────────────────────────────────────────
+#  OmniRoute — public exposure overlay (HTTP on a public port, no TLS)
+# ──────────────────────────────────────────────────────────────────────
+#  Layered on top of docker-compose.adapta-local.yml:
+#
+#    docker compose -f docker-compose.adapta-local.yml \
+#                   -f docker-compose.adapta-public.yml up -d
+#
+#  What it changes:
+#    • REQUIRE_API_KEY=true — /v1 inference now rejects anonymous callers
+#      (docs/security/INFERENCE_AUTH_POSTURE.md: /v1/models being 401 proves
+#      nothing; only an inference route proves enforcement).
+#    • Publishes a SECOND port (default 20129) through an nginx gateway that
+#      forwards only /v1/*, /v1beta/* and /codex/* and returns 404 for the
+#      dashboard, /api/*, /healthz and everything else.
+#    • The app itself stays bound to 127.0.0.1:20128 (admin access through the
+#      SSH tunnel you already use).
+#
+#  Before starting: create an API key in the dashboard (API Keys → Create) —
+#  REQUIRE_API_KEY=true makes it mandatory for every /v1 call.
+#
+#  No TLS here by design (operator choice). Consequences to keep in mind:
+#    • API keys and prompts travel in clear text over the internet.
+#    • AUTH_COOKIE_SECURE must stay false (dashboard is not public anyway).
+#  If that ever changes, terminate TLS in front (Caddy/Cloudflare Tunnel) and
+#  set AUTH_COOKIE_SECURE=true + NEXT_PUBLIC_BASE_URL=https://<host>.
+# ──────────────────────────────────────────────────────────────────────
+
+name: omniroute-adapta
+
+services:
+  omniroute:
+    environment:
+      REQUIRE_API_KEY: "true"
+
+  gateway:
+    image: docker.io/library/nginx:1.29-alpine
+    container_name: omniroute-adapta-gateway
+    restart: unless-stopped
+    depends_on:
+      omniroute:
+        condition: service_healthy
+    ports:
+      # Public by design: this is the internet-facing surface. The app port is
+      # still loopback-only in the base file, so there is exactly one way in.
+      - "0.0.0.0:${PUBLIC_PORT:-20129}:8080"
+    volumes:
+      - ./docker/gateway-nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

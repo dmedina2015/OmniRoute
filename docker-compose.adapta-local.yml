@@ -1,0 +1,86 @@
+# ──────────────────────────────────────────────────────────────────────
+#  OmniRoute — local compose for this working tree
+# ──────────────────────────────────────────────────────────────────────
+#  Image: omniroute:fix-adapta-model-key-map (Dockerfile target runner-base)
+#
+#  Why runner-base is enough: `adapta-web` is a "web-cookie" provider only in
+#  the sense that its credential is a Clerk session cookie. The executor
+#  authenticates with plain fetch() (open-sse/executors/adapta-web.ts) — no
+#  Chromium/Playwright. runner-web is needed only for gemini-web / claude-web /
+#  zai-web / muse-spark-web / cloudflare-playground.
+#
+#  Usage:
+#    docker compose -f docker-compose.adapta-local.yml up -d
+#    docker compose -f docker-compose.adapta-local.yml up -d --build   # rebuild this tree
+#    docker compose -f docker-compose.adapta-local.yml ps
+#    docker compose -f docker-compose.adapta-local.yml logs -f omniroute
+#    docker compose -f docker-compose.adapta-local.yml down            # keeps the data volume
+#    docker compose -f docker-compose.adapta-local.yml down -v         # wipes it (cookie too)
+#
+#  Dashboard: http://127.0.0.1:20128
+#
+#  After the first boot, add the provider in the dashboard: Providers → Adapta
+#  (`adapta-web`) → paste the `__client` cookie from .clerk.agent.adapta.one
+#  (DevTools → Application → Cookies). When it expires, paste a new one — no
+#  rebuild needed.
+# ──────────────────────────────────────────────────────────────────────
+
+# Pinned so the data volume is `omniroute-adapta_omniroute-data` regardless of
+# the checkout directory name (default would be `<dirname>_omniroute-data`).
+name: omniroute-adapta
+
+services:
+  omniroute:
+    # Local build. `--build` rebuilds exactly this working tree, branch included;
+    # without it Compose reuses the image if it is already present.
+    build:
+      context: .
+      target: runner-base
+      args:
+        # The Dockerfile default is webpack. Keep it unless the builder has RAM
+        # to spare: Turbopack compiles outside the V8 heap and gets OOM-killed
+        # silently on a constrained host.
+        OMNIROUTE_USE_TURBOPACK: "0"
+        OMNIROUTE_BUILD_MEMORY_MB: "${OMNIROUTE_BUILD_MEMORY_MB:-6144}"
+        OMNIROUTE_BUILD_WORKERS: "${OMNIROUTE_BUILD_WORKERS:-2}"
+    image: omniroute:fix-adapta-model-key-map
+    container_name: omniroute-adapta
+    restart: unless-stopped
+    stop_grace_period: 40s
+
+    # JWT_SECRET / API_KEY_SECRET / INITIAL_PASSWORD / REQUIRE_API_KEY come from
+    # the repo's .env (`npm install` generates it from .env.example). Values
+    # under `environment:` win over env_file.
+    env_file: .env
+    environment:
+      - DATA_DIR=/app/data
+      # Heap floor for the container. The image ships 1024; its entrypoint
+      # re-derives NODE_OPTIONS from this value, so this is the only knob needed.
+      - OMNIROUTE_MEMORY_MB=${OMNIROUTE_MEMORY_MB:-2048}
+      - PORT=20128
+      - DASHBOARD_PORT=20128
+
+    ports:
+      # Loopback-only (#12568): .env.example defaults REQUIRE_API_KEY=false, so an
+      # unqualified publish would expose an anonymous /v1 proxy to the LAN/WAN.
+      # Set APP_BIND_HOST=0.0.0.0 only together with REQUIRE_API_KEY=true (or an
+      # auth-enforcing reverse proxy in front).
+      - "${APP_BIND_HOST:-127.0.0.1}:${DASHBOARD_PORT:-20128}:20128"
+
+    volumes:
+      # A named volume inherits /app/data ownership from the image (UID 1000), so
+      # there is no host-side chown step and no EACCES on the first write.
+      - omniroute-data:/app/data
+      # Bind-mount alternative (what bin/snapshot-data.sh backs up). Requires
+      # `sudo chown -R 1000:1000 ./data` on the host:
+      # - ./data:/app/data
+
+    # Cgroup ceiling above the heap: native buffers, SQLite and compression
+    # intermediates live outside V8 (docs/guides/DOCKER_GUIDE.md#runtime-ram-for-coding-agents).
+    mem_limit: ${CONTAINER_MEMORY:-3g}
+
+    # Healthcheck is inherited from the image (node healthcheck.mjs → /healthz),
+    # so it is intentionally not redefined here.
+
+volumes:
+  omniroute-data:
