@@ -134,6 +134,7 @@ export const adapta_webProvider: RegistryEntry = {
     {
       id: "adapta-minimax-m3",
       name: "MiniMax M3 (via Adapta)",
+      supportsVision: true,
       toolCalling: false,
       contextLength: 1000000,
       maxOutputTokens: 512000,
@@ -141,6 +142,7 @@ export const adapta_webProvider: RegistryEntry = {
     {
       id: "adapta-minimax-m3-1-flash",
       name: "MiniMax M3.1 Flash (via Adapta)",
+      supportsVision: true,
       toolCalling: false,
       contextLength: 1000000,
       maxOutputTokens: 512000,

@@ -13,7 +13,6 @@ describe("buildAdaptaMessages", () => {
         { role: "system", content: "SYS" },
         { role: "user", content: "hello" },
       ],
-      "ONE",
       "chat-1"
     );
     assert.equal(msgs.length, 1);
@@ -29,7 +28,6 @@ describe("buildAdaptaMessages", () => {
         { role: "user", content: "hello" },
         { role: "system", content: "CONTRACT" },
       ],
-      "ONE",
       "chat-1"
     );
     assert.equal(msgs.length, 2);
@@ -51,7 +49,6 @@ describe("buildAdaptaMessages", () => {
         },
         { role: "tool", tool_call_id: "c1", content: "conteúdo" },
       ],
-      "ONE",
       "chat-1"
     );
     assert.equal(msgs.length, 3);
@@ -72,7 +69,6 @@ describe("buildAdaptaMessages", () => {
           tool_calls: [{ id: "c1", function: { name: "bash", arguments: '{"command":"ls -la"}' } }],
         },
       ],
-      "ONE",
       "chat-1",
       { toolCallFormat: "bash" }
     );
@@ -86,7 +82,6 @@ describe("buildAdaptaMessages", () => {
         { role: "assistant", content: "" },
         { role: "user", content: "b" },
       ],
-      "ONE",
       "chat-1"
     );
     assert.deepEqual(

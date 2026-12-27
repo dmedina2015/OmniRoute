@@ -479,7 +479,7 @@ export class AdaptaWebExecutor extends BaseExecutor {
     // 2. Build Adapta request body
     const modelKey = resolveModelKey(model);
     const chatId = crypto.randomUUID();
-    const adaptaMessages = buildAdaptaMessages(effectiveMessages, modelKey, chatId, {
+    const adaptaMessages = buildAdaptaMessages(effectiveMessages, chatId, {
       toolCallFormat: hasTools ? "bash" : "tool-json",
     });
 

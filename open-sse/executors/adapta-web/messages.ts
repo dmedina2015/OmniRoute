@@ -1,4 +1,5 @@
 import type { AdaptaMessage, OpenAIMessage, OpenAIToolCallMsg } from "./types.ts";
+import { MODEL_KEY_MAP } from "./modelKeys.ts";
 
 /** Extract plain text from an OpenAI message content (string or content-parts array). */
 export function extractText(content: unknown): string {
@@ -10,6 +11,21 @@ export function extractText(content: unknown): string {
       .join("");
   }
   return String(content ?? "");
+}
+
+/**
+ * Metadata for an assistant turn. The OpenAI history does not say which model wrote each
+ * turn: use the turn's own `model` when the client sends a known one; otherwise leave
+ * metadata.model out instead of crediting the turn to the model of the current request.
+ */
+function assistantTurnMetadata(
+  msg: OpenAIMessage,
+  chatId: string,
+  messageId: string
+): Record<string, unknown> {
+  const turnModel = typeof msg.model === "string" ? msg.model.trim() : "";
+  const model = Object.hasOwn(MODEL_KEY_MAP, turnModel) ? MODEL_KEY_MAP[turnModel] : undefined;
+  return { ...(model ? { model } : {}), chatId, messageId, isPaused: false };
 }
 
 /**
@@ -67,7 +83,6 @@ export interface BuildAdaptaMessagesOptions {
  */
 export function buildAdaptaMessages(
   messages: OpenAIMessage[],
-  modelKey: string,
   chatId: string,
   options: BuildAdaptaMessagesOptions = {}
 ): AdaptaMessage[] {
@@ -144,7 +159,7 @@ export function buildAdaptaMessages(
         id,
         role: "assistant",
         parts: [{ type: "text", text }],
-        metadata: { model: modelKey, chatId, messageId: id, isPaused: false },
+        metadata: assistantTurnMetadata(msg, chatId, id),
         state: "done",
       });
       continue;

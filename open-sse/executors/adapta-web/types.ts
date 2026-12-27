@@ -10,6 +10,8 @@
 export interface OpenAIMessage {
   role: string;
   content: unknown;
+  /** Optional, not part of the OpenAI format: the OmniRoute model id that wrote this assistant turn. */
+  model?: unknown;
   name?: string;
   tool_call_id?: string;
   tool_calls?: OpenAIToolCallMsg[];
