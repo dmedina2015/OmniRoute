@@ -8,6 +8,24 @@
 
 ---
 
+## [3.8.55] — 2026-12-27
+
+### ✨ New Features
+
+- **feat(adapta):** add image generation over the Adapta v2 chat stream at `POST /v1/images/generations` (`adapta-web/<image-model>`), with the Adapta image-model catalog, `url` / `b64_json` responses and `n` fan-out.
+
+### 🐛 Bug Fixes
+
+- **fix(adapta):** accept recognized commands outside the shell allowlist, send each assistant turn's own model in history metadata, and mark the MiniMax M3 models as vision-capable.
+- **fix(adapta):** treat Adapta as a text-only chat transport so image inputs are described before being dropped.
+
+### 🧪 Tests
+
+- **test(adapta):** pin the child reporter so the stream-error boundary test is not TTY-dependent.
+
+---
+
+
 ## [3.8.54] — TBD
 
 ---
