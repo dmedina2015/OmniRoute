@@ -76,6 +76,7 @@ import { handleAiHordeImageGeneration } from "./imageGeneration/providers/aihord
 import * as codexImages from "./imageGeneration/providers/codexImages.ts";
 import { handleZenmuxImageGeneration } from "./imageGeneration/providers/zenmux.ts";
 import { handleMuseImageGeneration } from "./imageGeneration/providers/museImage.ts";
+import { handleAdaptaWebImageGeneration } from "./imageGeneration/providers/adaptaWebImage.ts";
 import { handleM365ImageGeneration } from "./imageGeneration/providers/m365Image.ts";
 import { handleGeminiAiImageGeneration } from "./imageGeneration/providers/geminiAiStudio.ts";
 import { handleBlackForestLabsImageGeneration } from "./imageGeneration/providers/blackForestLabs.ts";
@@ -593,6 +594,21 @@ export async function handleImageGeneration({
         fetchRemoteImage: fetchUntrustedRemoteImage,
         fetchWithTimeout,
         isTimeoutError: (err) => err instanceof FetchTimeoutError,
+      },
+    });
+  }
+
+  if (providerConfig.format === "adapta-image") {
+    return handleAdaptaWebImageGeneration({
+      model,
+      provider,
+      body,
+      credentials,
+      signal,
+      log,
+      deps: {
+        fetchRemoteImage: fetchUntrustedRemoteImage,
+        saveCallLog,
       },
     });
   }

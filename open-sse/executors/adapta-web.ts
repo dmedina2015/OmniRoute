@@ -10,9 +10,10 @@ import type { OpenAIMessage } from "./adapta-web/types.ts";
 import { buildErrorBody, sanitizeErrorMessage } from "../utils/error.ts";
 import { buildToolModeResponse } from "./chatgptWebTools.ts";
 
-const ADAPTA_APP_URL = "https://agent.adapta.one";
+export const ADAPTA_APP_URL = "https://agent.adapta.one";
 const ADAPTA_CLERK_URL = "https://clerk.agent.adapta.one";
 const ADAPTA_STREAM_URL = `${ADAPTA_APP_URL}/api/chat/stream/v1`;
+export const ADAPTA_IMAGE_STREAM_URL = `${ADAPTA_APP_URL}/api/chat/stream/v2`;
 const ADAPTA_PUBLIC_STREAM_ERROR = `\n\n[Erro: ${sanitizeErrorMessage("Adapta upstream error")}]`;
 
 /**
@@ -38,7 +39,7 @@ export function redactUpstreamText(text: string): string {
 // Default model key in Adapta's catalog (auto-select).
 export { MODEL_KEY_MAP } from "./adapta-web/modelKeys.ts";
 
-const USER_AGENT =
+export const ADAPTA_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
 
 // ── In-memory session cache ───────────────────────────────────────────────────
@@ -65,6 +66,11 @@ function cacheKey(clientJwt: string): string {
   return clientJwt.slice(0, 32);
 }
 
+/** Drop a cached session JWT so the next call re-authenticates through Clerk. */
+export function invalidateAdaptaSession(clientJwt: string): void {
+  sessionCache.delete(cacheKey(clientJwt));
+}
+
 function cachedJwt(clientJwt: string): string | null {
   const entry = sessionCache.get(cacheKey(clientJwt));
   if (!entry) return null;
@@ -83,7 +89,7 @@ function storeSession(clientJwt: string, sessionId: string, jwt: string, expMs: 
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function extractClientJwt(rawApiKey: string): string {
+export function extractClientJwt(rawApiKey: string): string {
   // Users may paste the full "name=value" form or just the JWT value
   const trimmed = rawApiKey.trim();
   const eqIdx = trimmed.indexOf("=");
@@ -124,7 +130,7 @@ async function getSessionId(
   const resp = await fetch(`${ADAPTA_CLERK_URL}/v1/client`, {
     headers: {
       Cookie: `__client=${clientJwt}`,
-      "User-Agent": USER_AGENT,
+      "User-Agent": ADAPTA_USER_AGENT,
       Origin: ADAPTA_APP_URL,
     },
     signal: signal ?? undefined,
@@ -165,7 +171,7 @@ async function refreshSessionJwt(
     headers: {
       Cookie: `__client=${clientJwt}`,
       "Content-Type": "application/json",
-      "User-Agent": USER_AGENT,
+      "User-Agent": ADAPTA_USER_AGENT,
       Origin: ADAPTA_APP_URL,
     },
     signal: signal ?? undefined,
@@ -187,7 +193,7 @@ async function refreshSessionJwt(
 }
 
 /** Returns a valid (non-expired) session JWT, refreshing if necessary. */
-async function getSessionJwt(
+export async function getSessionJwt(
   clientJwt: string,
   signal?: AbortSignal | null,
   log?: ExecuteInput["log"]
@@ -501,7 +507,7 @@ export class AdaptaWebExecutor extends BaseExecutor {
       Authorization: `Bearer ${sessionJwt}`,
       "Content-Type": "application/json",
       Accept: "text/event-stream",
-      "User-Agent": USER_AGENT,
+      "User-Agent": ADAPTA_USER_AGENT,
       Origin: ADAPTA_APP_URL,
       Referer: `${ADAPTA_APP_URL}/agentic-chat`,
     };
