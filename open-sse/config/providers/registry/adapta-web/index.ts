@@ -20,11 +20,15 @@ import type { RegistryEntry } from "../../shared.ts";
 //
 // `adapta-one` is Adapta's own opaque model: no vendor publishes limits for it,
 // so it keeps a deliberately conservative 128k / 32k rather than an invented 1M.
-// Vision flags follow the underlying model's input modalities (text + image).
+// Every Adapta chat model advertises vision: the harness exposes its own
+// `analyzeImages` tool to all of them (live-verified on 2026-12-28 for every
+// previously excluded model, including adapta-one, DeepSeek V4, GLM 5.2,
+// MiniMax M2.7 and Nemotron Super).
 const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-one",
     name: "ONE Smart (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 128000,
     maxOutputTokens: 32768,
@@ -139,6 +143,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
     // DeepSeek-V4.1-Flash-1017, so it inherits the same wire limits.
     id: "adapta-deepseek-v4-flash-updated",
     name: "DeepSeek V4 - 0731 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 393216,
@@ -146,6 +151,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-deepseek-v4-pro-0813",
     name: "DeepSeek V4 Pro - 0813 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 393216,
@@ -185,6 +191,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-minimax-m2-7-highspeed",
     name: "MiniMax M2.7 Highspeed (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 204800,
     maxOutputTokens: 131072,
@@ -192,6 +199,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-minimax-m2-7",
     name: "MiniMax M2.7 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 204800,
     maxOutputTokens: 131072,
@@ -239,6 +247,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-glm-5-2",
     name: "GLM 5.2 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 131072,
@@ -340,6 +349,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
     // endpoint most deployments use) documents 256K / 32K. Take the lower one.
     id: "adapta-nvidia-nemotron-super",
     name: "Nemotron Super (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 262144,
     maxOutputTokens: 32768,
