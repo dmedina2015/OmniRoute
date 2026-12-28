@@ -86,6 +86,13 @@ test("legacy ids stay routable as aliases of adapta-one, without their own catal
   }
 });
 
+test("every Adapta chat model advertises vision via the harness analyzeImages tool", () => {
+  const withoutVision = adapta_webProvider.models
+    .filter((model) => model.supportsVision !== true)
+    .map((model) => model.id);
+  assert.deepEqual(withoutVision, []);
+});
+
 test("a catalog id sends its key in modelAi with the chat ids the body needs", async () => {
   const bodies = stubUpstream(TEXT_THEN_FINISH);
   const result = await run("adapta-claude-5-5-sonnet", true, "catalog-id-cookie", [

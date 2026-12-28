@@ -1,5 +1,12 @@
-import type { AdaptaMessage, OpenAIMessage, OpenAIToolCallMsg } from "./types.ts";
+import type {
+  AdaptaFilePart,
+  AdaptaMessage,
+  AdaptaPart,
+  OpenAIMessage,
+  OpenAIToolCallMsg,
+} from "./types.ts";
 import { MODEL_KEY_MAP } from "./modelKeys.ts";
+import { getTopLevelImageRef, type AdaptaUploadedFile } from "./media.ts";
 
 /** Extract plain text from an OpenAI message content (string or content-parts array). */
 export function extractText(content: unknown): string {
@@ -65,6 +72,62 @@ export function renderAssistantToolCalls(
 export interface BuildAdaptaMessagesOptions {
   /** Protocol used to replay the assistant's own tool calls into the history. */
   toolCallFormat?: "tool-json" | "bash";
+  /** Uploaded image metadata keyed by the original image reference. */
+  uploadedImages?: ReadonlyMap<string, AdaptaUploadedFile>;
+}
+
+function makeUploadedFilePart(file: AdaptaUploadedFile): AdaptaFilePart {
+  return {
+    type: "file",
+    id: crypto.randomUUID(),
+    filename: file.fileName,
+    url: file.signedUrl,
+    ...(file.filePathOnStorage ? { path: file.filePathOnStorage } : {}),
+    size: file.fileSizeInBytes,
+    mediaType: file.fileMimeType,
+    source: "attached",
+    uploadedAt: new Date().toISOString(),
+  };
+}
+
+function buildContentParts(
+  content: unknown,
+  uploadedImages?: ReadonlyMap<string, AdaptaUploadedFile>
+): AdaptaPart[] {
+  const fileParts: AdaptaFilePart[] = [];
+  const textChunks: string[] = [];
+
+  if (typeof content === "string") {
+    textChunks.push(content);
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (typeof part === "string") {
+        textChunks.push(part);
+        continue;
+      }
+      const record = part && typeof part === "object" ? (part as Record<string, unknown>) : null;
+      if (!record) continue;
+      const imageRef = getTopLevelImageRef(record);
+      if (imageRef) {
+        const uploaded = uploadedImages?.get(imageRef);
+        if (uploaded) fileParts.push(makeUploadedFilePart(uploaded));
+        continue;
+      }
+      if (
+        (record.type === "text" || record.type === "input_text") &&
+        typeof record.text === "string"
+      ) {
+        textChunks.push(record.text);
+      }
+    }
+  } else if (content != null) {
+    textChunks.push(String(content));
+  }
+
+  const text = textChunks.join("");
+  const parts: AdaptaPart[] = [...fileParts];
+  if (text.trim()) parts.push({ type: "text", text });
+  return parts;
 }
 
 /**
@@ -80,6 +143,7 @@ export interface BuildAdaptaMessagesOptions {
  *  - `tool` results become labeled user turns, because Adapta has no `tool` role.
  *  - an assistant turn that only called a tool has `content: null`; its calls are
  *    rendered back into the text so the model still sees what it asked for.
+ *  - image parts become `file` parts backed by an already-uploaded Adapta file.
  */
 export function buildAdaptaMessages(
   messages: OpenAIMessage[],
@@ -128,33 +192,35 @@ export function buildAdaptaMessages(
 
   for (const msg of rest) {
     if (msg.role === "tool") {
-      const text = extractText(msg.content).trim();
-      if (!text) continue;
+      const contentParts = buildContentParts(msg.content, options.uploadedImages);
+      if (contentParts.length === 0) continue;
       const name = msg.name || callIdToName.get(String(msg.tool_call_id ?? "")) || "tool";
+      const fileParts = contentParts.filter((part): part is AdaptaFilePart => part.type === "file");
+      const text = contentParts
+        .filter((part): part is { type: "text"; text: string } => part.type === "text")
+        .map((part) => part.text)
+        .join("");
       adapted.push({
         id: crypto.randomUUID(),
         role: "user",
-        parts: [{ type: "text", text: `[Tool result: ${name}]\n${text}` }],
+        parts: [
+          ...fileParts,
+          { type: "text", text: `[Tool result: ${name}]${text ? `\n${text}` : ""}` },
+        ],
       });
       continue;
     }
 
     if (msg.role !== "user" && msg.role !== "assistant") continue;
-
-    let text = extractText(msg.content);
-    if (msg.role === "assistant" && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-      const callLines = renderAssistantToolCalls(msg.tool_calls, toolCallFormat);
-      text = [text.trim(), ...callLines].filter(Boolean).join("\n\n");
-    }
-
-    // Drop a turn that carries nothing: empty content and no tool calls. An assistant
-    // turn that ONLY called a tool has `content: null`, but its calls were rendered
-    // above, so `text` is non-empty by now and the turn is kept.
-    if (!text.trim()) continue;
-
     const id = crypto.randomUUID();
 
     if (msg.role === "assistant") {
+      let text = extractText(msg.content);
+      if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+        const callLines = renderAssistantToolCalls(msg.tool_calls, toolCallFormat);
+        text = [text.trim(), ...callLines].filter(Boolean).join("\n\n");
+      }
+      if (!text.trim()) continue;
       adapted.push({
         id,
         role: "assistant",
@@ -165,16 +231,22 @@ export function buildAdaptaMessages(
       continue;
     }
 
+    const parts = buildContentParts(msg.content, options.uploadedImages);
+    if (parts.length === 0) continue;
+
     if (!systemInjected && leadingSystemText) {
-      adapted.push({
-        id,
-        role: "user",
-        parts: [{ type: "text", text: `${leadingSystemText}\n\n${text}` }],
-      });
+      const textPart = parts.find(
+        (part): part is { type: "text"; text: string } => part.type === "text"
+      );
+      if (textPart) {
+        textPart.text = `${leadingSystemText}\n\n${textPart.text}`;
+      } else {
+        parts.push({ type: "text", text: leadingSystemText });
+      }
       systemInjected = true;
-    } else {
-      adapted.push({ id, role: "user", parts: [{ type: "text", text }] });
     }
+
+    adapted.push({ id, role: "user", parts });
   }
 
   if (trailingSystemText) {

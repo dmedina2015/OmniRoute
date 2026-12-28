@@ -25,10 +25,24 @@ export interface OpenAIToolCallMsg {
   };
 }
 
+export interface AdaptaFilePart {
+  type: "file";
+  id: string;
+  filename: string;
+  url: string;
+  path?: string;
+  size?: number;
+  mediaType?: string;
+  source: "attached";
+  aspectRatio?: string;
+  uploadedAt: string;
+}
+
 export type AdaptaPart =
   | { type: "text"; text: string }
   /** Adapta emits step markers between assistant text blocks. */
-  | { type: "step-start"; id: string };
+  | { type: "step-start"; id: string }
+  | AdaptaFilePart;
 
 export interface AdaptaMessage {
   id: string;

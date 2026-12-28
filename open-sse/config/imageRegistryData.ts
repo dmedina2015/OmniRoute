@@ -50,6 +50,13 @@ export interface ImageProviderConfig {
   models: ImageModelEntry[];
   routingAliases?: readonly string[];
   supportedSizes: string[];
+  /**
+   * Include these image models in the provider's local model catalog (provider
+   * page / import list) even when the provider also has chat models. Media-only
+   * providers always include them; chat+image providers opt in only when the
+   * provider page should expose generation models alongside chat models.
+   */
+  exposeInProviderCatalog?: boolean;
 }
 
 export interface ImageModelAliasEntry {
