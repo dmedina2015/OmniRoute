@@ -6,14 +6,19 @@ import { isAdaptaPromise, isAdaptaRefusal } from "./adapta-web/refusals.ts";
 import { ADAPTA_MAX_TOOL_RETRIES, buildCorrectiveNudge } from "./adapta-web/retry.ts";
 import { resolveModelKey } from "./adapta-web/modelKeys.ts";
 import { buildAdaptaMessages } from "./adapta-web/messages.ts";
+import { AdaptaImageError, deleteAdaptaFiles, uploadAdaptaImages } from "./adapta-web/media.ts";
+import {
+  ADAPTA_APP_URL,
+  ADAPTA_CLERK_URL,
+  ADAPTA_IMAGE_STREAM_URL,
+  ADAPTA_STREAM_URL,
+  ADAPTA_USER_AGENT,
+} from "./adapta-web/constants.ts";
 import type { OpenAIMessage } from "./adapta-web/types.ts";
 import { buildErrorBody, sanitizeErrorMessage } from "../utils/error.ts";
 import { buildToolModeResponse } from "./chatgptWebTools.ts";
 
-export const ADAPTA_APP_URL = "https://agent.adapta.one";
-const ADAPTA_CLERK_URL = "https://clerk.agent.adapta.one";
-const ADAPTA_STREAM_URL = `${ADAPTA_APP_URL}/api/chat/stream/v1`;
-export const ADAPTA_IMAGE_STREAM_URL = `${ADAPTA_APP_URL}/api/chat/stream/v2`;
+export { ADAPTA_APP_URL, ADAPTA_IMAGE_STREAM_URL, ADAPTA_USER_AGENT };
 const ADAPTA_PUBLIC_STREAM_ERROR = `\n\n[Erro: ${sanitizeErrorMessage("Adapta upstream error")}]`;
 
 /**
@@ -38,9 +43,6 @@ export function redactUpstreamText(text: string): string {
 
 // Default model key in Adapta's catalog (auto-select).
 export { MODEL_KEY_MAP } from "./adapta-web/modelKeys.ts";
-
-export const ADAPTA_USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
 
 // ── In-memory session cache ───────────────────────────────────────────────────
 
@@ -216,16 +218,28 @@ export { buildAdaptaMessages } from "./adapta-web/messages.ts";
 
 // ── SSE transform: Adapta → OpenAI ───────────────────────────────────────────
 
-function transformStream(adaptaStream: ReadableStream, model: string): ReadableStream {
+function transformStream(
+  adaptaStream: ReadableStream,
+  model: string,
+  onFinished?: () => Promise<void>
+): ReadableStream {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const id = `chatcmpl-adp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const created = Math.floor(Date.now() / 1000);
   let roleEmitted = false;
+  let closed = false;
+  let cleanupStarted = false;
+  const reader = adaptaStream.getReader();
+
+  const runCleanup = async () => {
+    if (cleanupStarted) return;
+    cleanupStarted = true;
+    if (onFinished) await onFinished();
+  };
 
   return new ReadableStream({
     async start(controller) {
-      const reader = adaptaStream.getReader();
       let buffer = "";
 
       const emit = (obj: object) =>
@@ -247,11 +261,22 @@ function transformStream(adaptaStream: ReadableStream, model: string): ReadableS
         }
       };
 
-      const finalize = () => {
-        ensureRole();
-        chunk({}, "stop");
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
+      const finalize = async () => {
+        if (closed) return;
+        closed = true;
+        try {
+          ensureRole();
+          chunk({}, "stop");
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        } catch {
+          // Client cancelled the stream before we could emit the terminal chunk.
+        }
+        await runCleanup();
+        try {
+          controller.close();
+        } catch {
+          // Already cancelled/closed.
+        }
       };
 
       try {
@@ -292,10 +317,10 @@ function transformStream(adaptaStream: ReadableStream, model: string): ReadableS
               ensureRole();
               // Keep upstream diagnostics private: the transformed SSE is a public HTTP 200 body.
               chunk({ content: ADAPTA_PUBLIC_STREAM_ERROR });
-              finalize();
+              await finalize();
               return;
             } else if (type === "done" || type === "end" || type === "finish") {
-              finalize();
+              await finalize();
               return;
             }
           }
@@ -304,7 +329,15 @@ function transformStream(adaptaStream: ReadableStream, model: string): ReadableS
         // Stream aborted or network error — emit what we have
       }
 
-      finalize();
+      await finalize();
+    },
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason);
+      } catch {
+        // Upstream already closed.
+      }
+      await runCleanup();
     },
   });
 }
@@ -476,388 +509,434 @@ export class AdaptaWebExecutor extends BaseExecutor {
       };
     }
 
-    // 2. Build Adapta request body
-    const modelKey = resolveModelKey(model);
-    const chatId = crypto.randomUUID();
-    const adaptaMessages = buildAdaptaMessages(effectiveMessages, chatId, {
-      toolCallFormat: hasTools ? "bash" : "tool-json",
-    });
-
-    if (adaptaMessages.length === 0) {
+    // 2. Upload attached images so Adapta's analyzeImages tool can read them.
+    let uploadedImages: Awaited<ReturnType<typeof uploadAdaptaImages>>;
+    try {
+      uploadedImages = await uploadAdaptaImages({
+        messages: effectiveMessages,
+        sessionJwt,
+        refreshSessionJwt: async () => {
+          invalidateAdaptaSession(clientJwt);
+          return getSessionJwt(clientJwt, signal, log);
+        },
+        signal,
+        log,
+      });
+    } catch (err) {
+      const status = err instanceof AdaptaImageError ? err.status : 502;
+      const message = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+      log?.warn?.("ADAPTA-WEB", `Image upload failed: ${message}`);
       return {
-        response: makeErrorResponse(400, "No messages provided"),
+        response: makeErrorResponse(status, message),
         url: ADAPTA_STREAM_URL,
         headers: {},
         transformedBody: body,
       };
     }
-
-    const requestPayload = {
-      chatId,
-      id: chatId,
-      isTemporaryChat: resolveIsTemporaryChat(bodyObj),
-      mandatoryTools: [],
-      skipImagePromptOptimization: true,
-      modelAi: modelKey,
-      trigger: "submit-message",
-      messages: adaptaMessages,
-    };
-
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${sessionJwt}`,
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      "User-Agent": ADAPTA_USER_AGENT,
-      Origin: ADAPTA_APP_URL,
-      Referer: `${ADAPTA_APP_URL}/agentic-chat`,
-    };
-
-    log?.info?.(
-      "ADAPTA-WEB",
-      `POST ${ADAPTA_STREAM_URL} | model=${model} modelAi=${modelKey} msgs=${adaptaMessages.length}`
-    );
-
-    // 3. Fire request. A corrective retry carries the correction: re-sending the
-    // identical payload reproduces the identical refusal or promise.
-    const fireRequest = async (nudge?: string): Promise<Response> => {
-      let messages = requestPayload.messages;
-      if (nudge) {
-        // Fold the nudge into the LAST user turn instead of appending a second one.
-        // The trailing block is already a user turn (Adapta has no system role), so
-        // appending another produced two consecutive user turns — and the live log
-        // showed the model answering that shape with a completely empty stream.
-        const last = messages[messages.length - 1];
-        if (last && last.role === "user") {
-          messages = [
-            ...messages.slice(0, -1),
-            { ...last, parts: [...last.parts, { type: "text" as const, text: nudge }] },
-          ];
-        } else {
-          messages = [
-            ...messages,
-            {
-              id: crypto.randomUUID(),
-              role: "user" as const,
-              parts: [{ type: "text" as const, text: nudge }],
-            },
-          ];
-        }
-      }
-      return fetch(ADAPTA_STREAM_URL, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ ...requestPayload, messages }),
-        signal: signal ?? undefined,
+    sessionJwt = uploadedImages.sessionJwt;
+    const cleanupUploadedImages = () =>
+      deleteAdaptaFiles({
+        paths: uploadedImages.uploadedPaths,
+        sessionJwt,
+        refreshSessionJwt: async () => {
+          invalidateAdaptaSession(clientJwt);
+          return getSessionJwt(clientJwt, null, log);
+        },
+        log,
       });
-    };
-
-    let resp = await fireRequest();
-
-    // A 401/403 here is usually a STALE CACHED session JWT, not a dead cookie: the next
-    // request re-authenticates through Clerk and works, which is why the failure looked
-    // intermittent and healed itself. Renew once and repeat before bothering the client.
-    if (resp.status === 401 || resp.status === 403) {
-      log?.warn?.(
-        "ADAPTA-WEB",
-        `Session JWT rejected (HTTP ${resp.status}) — refreshing and retrying once`
-      );
-      sessionCache.delete(cacheKey(clientJwt));
-      try {
-        const freshJwt = await getSessionJwt(clientJwt, signal, log);
-        headers.Authorization = `Bearer ${freshJwt}`;
-        await logUpstreamFailure(log, "adapta:/api/chat/stream/v1 (rejected JWT)", resp);
-        resp = await fireRequest();
-      } catch (retryError) {
-        log?.warn?.(
-          "ADAPTA-WEB",
-          `Session refresh failed: ${sanitizeErrorMessage(retryError instanceof Error ? retryError.message : String(retryError))}`
-        );
-      }
-    }
-
-    if (!resp.ok) {
-      let errMsg = `Adapta error HTTP ${resp.status}`;
-      if (resp.status === 401 || resp.status === 403) {
-        errMsg =
-          "Adapta session expired or invalid — re-paste your __client cookie from .clerk.agent.adapta.one";
-        // Evict cached JWT so next request re-authenticates
-        sessionCache.delete(cacheKey(clientJwt));
-      } else if (resp.status === 429) {
-        errMsg = "Adapta rate limited — wait and retry";
-      } else if (resp.status === 401 || resp.status === 403) {
-        errMsg =
-          "Adapta rejected the session (HTTP " +
-          resp.status +
-          ") — re-paste your __client cookie from .clerk.agent.adapta.one";
-      }
-      await logUpstreamFailure(log, "adapta:/api/chat/stream/v1", resp);
-      log?.warn?.("ADAPTA-WEB", errMsg);
-      return {
-        response: makeErrorResponse(resp.status, errMsg),
-        url: ADAPTA_STREAM_URL,
-        headers,
-        transformedBody: requestPayload,
-      };
-    }
-
-    // 4. Stream or collect.
-    // Streaming is only safe when the request carries no tools: with tools the reply
-    // may be a tool envelope that must be parsed before it reaches the client (see the
-    // hasTools branch below).
-    if (!hasTools && stream !== false) {
-      return {
-        response: new Response(transformStream(resp.body!, model), {
-          status: 200,
-          headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            Connection: "keep-alive",
-          },
-        }),
-        url: ADAPTA_STREAM_URL,
-        headers,
-        transformedBody: requestPayload,
-      };
-    }
-
-    // Non-streaming: collect all text-delta events
-    const decoder = new TextDecoder();
-    const reader = resp.body!.getReader();
-    let buf = "";
-    let fullText = "";
-    let upstreamErrorMessage: string | null = null;
+    let cleanupHandedOff = false;
 
     try {
-      readLoop: while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const ev = JSON.parse(line.slice(6));
-            if (ev.type === "text-delta" && ev.id !== "quick-response") {
-              fullText += String(ev.delta ?? "");
-            } else if (ev.type === "error") {
-              upstreamErrorMessage = "Adapta upstream error";
-              break readLoop;
-            }
-          } catch {
-            // skip
+      // 3. Build Adapta request body
+      const modelKey = resolveModelKey(model);
+      const chatId = crypto.randomUUID();
+      const adaptaMessages = buildAdaptaMessages(effectiveMessages, chatId, {
+        toolCallFormat: hasTools ? "bash" : "tool-json",
+        uploadedImages: uploadedImages.filesByRef,
+      });
+
+      if (adaptaMessages.length === 0) {
+        return {
+          response: makeErrorResponse(400, "No messages provided"),
+          url: ADAPTA_STREAM_URL,
+          headers: {},
+          transformedBody: body,
+        };
+      }
+
+      const requestPayload = {
+        chatId,
+        id: chatId,
+        isTemporaryChat: resolveIsTemporaryChat(bodyObj),
+        mandatoryTools: [],
+        skipImagePromptOptimization: true,
+        modelAi: modelKey,
+        trigger: "submit-message",
+        messages: adaptaMessages,
+      };
+
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${sessionJwt}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "User-Agent": ADAPTA_USER_AGENT,
+        Origin: ADAPTA_APP_URL,
+        Referer: `${ADAPTA_APP_URL}/agentic-chat`,
+      };
+
+      log?.info?.(
+        "ADAPTA-WEB",
+        `POST ${ADAPTA_STREAM_URL} | model=${model} modelAi=${modelKey} msgs=${adaptaMessages.length}`
+      );
+
+      // 3. Fire request. A corrective retry carries the correction: re-sending the
+      // identical payload reproduces the identical refusal or promise.
+      const fireRequest = async (nudge?: string): Promise<Response> => {
+        let messages = requestPayload.messages;
+        if (nudge) {
+          // Fold the nudge into the LAST user turn instead of appending a second one.
+          // The trailing block is already a user turn (Adapta has no system role), so
+          // appending another produced two consecutive user turns — and the live log
+          // showed the model answering that shape with a completely empty stream.
+          const last = messages[messages.length - 1];
+          if (last && last.role === "user") {
+            messages = [
+              ...messages.slice(0, -1),
+              { ...last, parts: [...last.parts, { type: "text" as const, text: nudge }] },
+            ];
+          } else {
+            messages = [
+              ...messages,
+              {
+                id: crypto.randomUUID(),
+                role: "user" as const,
+                parts: [{ type: "text" as const, text: nudge }],
+              },
+            ];
           }
         }
-      }
-    } finally {
-      if (upstreamErrorMessage) {
-        void reader.cancel("Adapta upstream SSE error").catch(() => undefined);
-      }
-      reader.releaseLock();
-    }
-
-    if (upstreamErrorMessage) {
-      return {
-        response: new Response(JSON.stringify(buildErrorBody(502, upstreamErrorMessage)), {
-          status: 502,
-          headers: { "Content-Type": "application/json" },
-        }),
-        url: ADAPTA_STREAM_URL,
-        headers,
-        transformedBody: requestPayload,
+        return fetch(ADAPTA_STREAM_URL, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ...requestPayload, messages }),
+          signal: signal ?? undefined,
+        });
       };
-    }
 
-    if (hasTools) {
-      // Bounded retry: a tool-aware call fails with a plain refusal or a promise far
-      // more often than a native tool-calling API would, and both end the turn with no
-      // action. Retry with a correction until the reply is something to parse.
-      let attempts = 0;
-      let lastRawStream = "";
-      let exhausted = false;
-      while (true) {
-        const refused = isAdaptaRefusal(fullText);
-        const promisedOnly = !refused && isAdaptaPromise(fullText);
-        // An empty upstream reply is the same class of failure: the client would get an
-        // assistant message with no content and no tool call, which reads as "nothing
-        // happened" (reported live after a code-review turn).
-        const empty = !refused && !promisedOnly && fullText.trim().length === 0;
-        if (!refused && !promisedOnly && !empty) break;
+      let resp = await fireRequest();
 
-        if (attempts >= ADAPTA_MAX_TOOL_RETRIES) {
-          exhausted = true;
-          break;
-        }
-
-        attempts += 1;
+      // A 401/403 here is usually a STALE CACHED session JWT, not a dead cookie: the next
+      // request re-authenticates through Clerk and works, which is why the failure looked
+      // intermittent and healed itself. Renew once and repeat before bothering the client.
+      if (resp.status === 401 || resp.status === 403) {
         log?.warn?.(
           "ADAPTA-WEB",
-          empty
-            ? `Tool-aware reply was empty (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
-            : promisedOnly
-              ? `Tool-aware reply was a promise with no command (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
-              : `Tool-aware reply refused (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
+          `Session JWT rejected (HTTP ${resp.status}) — refreshing and retrying once`
         );
-
-        // A generation can take longer than a Clerk session JWT lives (>60s), so reusing
-        // the header from the first attempt sent an expired token and Adapta answered a
-        // legitimate 401. Re-mint before every retry.
+        sessionCache.delete(cacheKey(clientJwt));
         try {
           const freshJwt = await getSessionJwt(clientJwt, signal, log);
           headers.Authorization = `Bearer ${freshJwt}`;
-        } catch (refreshError) {
+          await logUpstreamFailure(log, "adapta:/api/chat/stream/v1 (rejected JWT)", resp);
+          resp = await fireRequest();
+        } catch (retryError) {
           log?.warn?.(
             "ADAPTA-WEB",
-            `Could not refresh the session before retry: ${sanitizeErrorMessage(
-              refreshError instanceof Error ? refreshError.message : String(refreshError)
-            )}`
+            `Session refresh failed: ${sanitizeErrorMessage(retryError instanceof Error ? retryError.message : String(retryError))}`
           );
         }
+      }
 
-        const retryResp = await fireRequest(
-          buildCorrectiveNudge(empty ? "empty" : promisedOnly ? "promise" : "refusal", {
-            lastToolError: lastToolError(effectiveMessages),
-          })
-        );
-        if (!retryResp.ok) {
+      if (!resp.ok) {
+        let errMsg = `Adapta error HTTP ${resp.status}`;
+        if (resp.status === 401 || resp.status === 403) {
+          errMsg =
+            "Adapta session expired or invalid — re-paste your __client cookie from .clerk.agent.adapta.one";
+          // Evict cached JWT so next request re-authenticates
+          sessionCache.delete(cacheKey(clientJwt));
+        } else if (resp.status === 429) {
+          errMsg = "Adapta rate limited — wait and retry";
+        } else if (resp.status === 401 || resp.status === 403) {
+          errMsg =
+            "Adapta rejected the session (HTTP " +
+            resp.status +
+            ") — re-paste your __client cookie from .clerk.agent.adapta.one";
+        }
+        await logUpstreamFailure(log, "adapta:/api/chat/stream/v1", resp);
+        log?.warn?.("ADAPTA-WEB", errMsg);
+        return {
+          response: makeErrorResponse(resp.status, errMsg),
+          url: ADAPTA_STREAM_URL,
+          headers,
+          transformedBody: requestPayload,
+        };
+      }
+
+      // 4. Stream or collect.
+      // Streaming is only safe when the request carries no tools: with tools the reply
+      // may be a tool envelope that must be parsed before it reaches the client (see the
+      // hasTools branch below).
+      if (!hasTools && stream !== false) {
+        cleanupHandedOff = true;
+        return {
+          response: new Response(transformStream(resp.body!, model, cleanupUploadedImages), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+              Connection: "keep-alive",
+            },
+          }),
+          url: ADAPTA_STREAM_URL,
+          headers,
+          transformedBody: requestPayload,
+        };
+      }
+
+      // Non-streaming: collect all text-delta events
+      const decoder = new TextDecoder();
+      const reader = resp.body!.getReader();
+      let buf = "";
+      let fullText = "";
+      let upstreamErrorMessage: string | null = null;
+
+      try {
+        readLoop: while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            try {
+              const ev = JSON.parse(line.slice(6));
+              if (ev.type === "text-delta" && ev.id !== "quick-response") {
+                fullText += String(ev.delta ?? "");
+              } else if (ev.type === "error") {
+                upstreamErrorMessage = "Adapta upstream error";
+                break readLoop;
+              }
+            } catch {
+              // skip
+            }
+          }
+        }
+      } finally {
+        if (upstreamErrorMessage) {
+          void reader.cancel("Adapta upstream SSE error").catch(() => undefined);
+        }
+        reader.releaseLock();
+      }
+
+      if (upstreamErrorMessage) {
+        return {
+          response: new Response(JSON.stringify(buildErrorBody(502, upstreamErrorMessage)), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          }),
+          url: ADAPTA_STREAM_URL,
+          headers,
+          transformedBody: requestPayload,
+        };
+      }
+
+      if (hasTools) {
+        // Bounded retry: a tool-aware call fails with a plain refusal or a promise far
+        // more often than a native tool-calling API would, and both end the turn with no
+        // action. Retry with a correction until the reply is something to parse.
+        let attempts = 0;
+        let lastRawStream = "";
+        let exhausted = false;
+        while (true) {
+          const refused = isAdaptaRefusal(fullText);
+          const promisedOnly = !refused && isAdaptaPromise(fullText);
+          // An empty upstream reply is the same class of failure: the client would get an
+          // assistant message with no content and no tool call, which reads as "nothing
+          // happened" (reported live after a code-review turn).
+          const empty = !refused && !promisedOnly && fullText.trim().length === 0;
+          if (!refused && !promisedOnly && !empty) break;
+
+          if (attempts >= ADAPTA_MAX_TOOL_RETRIES) {
+            exhausted = true;
+            break;
+          }
+
+          attempts += 1;
+          log?.warn?.(
+            "ADAPTA-WEB",
+            empty
+              ? `Tool-aware reply was empty (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
+              : promisedOnly
+                ? `Tool-aware reply was a promise with no command (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
+                : `Tool-aware reply refused (attempt ${attempts}/${ADAPTA_MAX_TOOL_RETRIES}) — retrying with a corrective nudge`
+          );
+
+          // A generation can take longer than a Clerk session JWT lives (>60s), so reusing
+          // the header from the first attempt sent an expired token and Adapta answered a
+          // legitimate 401. Re-mint before every retry.
+          try {
+            const freshJwt = await getSessionJwt(clientJwt, signal, log);
+            headers.Authorization = `Bearer ${freshJwt}`;
+          } catch (refreshError) {
+            log?.warn?.(
+              "ADAPTA-WEB",
+              `Could not refresh the session before retry: ${sanitizeErrorMessage(
+                refreshError instanceof Error ? refreshError.message : String(refreshError)
+              )}`
+            );
+          }
+
+          const retryResp = await fireRequest(
+            buildCorrectiveNudge(empty ? "empty" : promisedOnly ? "promise" : "refusal", {
+              lastToolError: lastToolError(effectiveMessages),
+            })
+          );
+          if (!retryResp.ok) {
+            return {
+              response: makeErrorResponse(
+                retryResp.status,
+                `Adapta error HTTP ${retryResp.status}`
+              ),
+              url: ADAPTA_STREAM_URL,
+              headers,
+              transformedBody: requestPayload,
+            };
+          }
+
+          const { text: retryText, raw } = await readCollectedReply(retryResp.body!);
+          if (!retryText.trim()) {
+            // Keeping the previous reply here returned the REFUSAL to the client as if it
+            // were the answer (live: "a ferramenta de shell foi desabilitada no turno"
+            // followed by a patch the model asked the user to apply). A refusal is not a
+            // usable fallback — spend another attempt instead.
+            lastRawStream = raw;
+            log?.warn?.(
+              "ADAPTA-WEB",
+              `Retry ${attempts}/${ADAPTA_MAX_TOOL_RETRIES} returned no text` +
+                (raw.trim() ? ` — upstream sent: ${raw.replace(/\s+/g, " ").slice(0, 300)}` : "")
+            );
+            continue;
+          }
+          fullText = retryText;
+        }
+
+        // Every attempt still refused, promised or came back empty. Returning that text as
+        // a normal answer is worse than an honest error: it tells the agent the tools are
+        // gone and hands the work back to the user, poisoning the rest of the session.
+        if (exhausted || fullText.trim().length === 0) {
+          const reason = fullText.trim().length === 0 ? "empty reply" : "declined to use the tools";
+          log?.warn?.(
+            "ADAPTA-WEB",
+            `Adapta ${reason} after ${attempts}/${ADAPTA_MAX_TOOL_RETRIES} corrective retries — reporting 502` +
+              (lastRawStream.trim()
+                ? ""
+                : ` (last reply: ${fullText.replace(/\s+/g, " ").slice(0, 240)})`)
+          );
           return {
-            response: makeErrorResponse(retryResp.status, `Adapta error HTTP ${retryResp.status}`),
+            response: new Response(
+              JSON.stringify(
+                buildErrorBody(
+                  502,
+                  fullText.trim().length === 0
+                    ? "Adapta returned an empty reply"
+                    : "Adapta declined to use the client tools after corrective retries"
+                )
+              ),
+              { status: 502, headers: { "Content-Type": "application/json" } }
+            ),
             url: ADAPTA_STREAM_URL,
             headers,
             transformedBody: requestPayload,
           };
         }
 
-        const { text: retryText, raw } = await readCollectedReply(retryResp.body!);
-        if (!retryText.trim()) {
-          // Keeping the previous reply here returned the REFUSAL to the client as if it
-          // were the answer (live: "a ferramenta de shell foi desabilitada no turno"
-          // followed by a patch the model asked the user to apply). A refusal is not a
-          // usable fallback — spend another attempt instead.
-          lastRawStream = raw;
-          log?.warn?.(
-            "ADAPTA-WEB",
-            `Retry ${attempts}/${ADAPTA_MAX_TOOL_RETRIES} returned no text` +
-              (raw.trim() ? ` — upstream sent: ${raw.replace(/\s+/g, " ").slice(0, 300)}` : "")
-          );
-          continue;
-        }
-        fullText = retryText;
-      }
-
-      // Every attempt still refused, promised or came back empty. Returning that text as
-      // a normal answer is worse than an honest error: it tells the agent the tools are
-      // gone and hands the work back to the user, poisoning the rest of the session.
-      if (exhausted || fullText.trim().length === 0) {
-        const reason = fullText.trim().length === 0 ? "empty reply" : "declined to use the tools";
-        log?.warn?.(
-          "ADAPTA-WEB",
-          `Adapta ${reason} after ${attempts}/${ADAPTA_MAX_TOOL_RETRIES} corrective retries — reporting 502` +
-            (lastRawStream.trim()
-              ? ""
-              : ` (last reply: ${fullText.replace(/\s+/g, " ").slice(0, 240)})`)
-        );
-        return {
-          response: new Response(
-            JSON.stringify(
-              buildErrorBody(
-                502,
-                fullText.trim().length === 0
-                  ? "Adapta returned an empty reply"
-                  : "Adapta declined to use the client tools after corrective retries"
-              )
+        // Every retry came back empty: surface an honest error instead of a 200 with no
+        // content, which clients render as a silent "completed".
+        if (fullText.trim().length === 0) {
+          log?.warn?.("ADAPTA-WEB", "Adapta returned no text after retries — reporting 502");
+          return {
+            response: new Response(
+              JSON.stringify(buildErrorBody(502, "Adapta returned an empty reply")),
+              { status: 502, headers: { "Content-Type": "application/json" } }
             ),
-            { status: 502, headers: { "Content-Type": "application/json" } }
-          ),
-          url: ADAPTA_STREAM_URL,
-          headers,
-          transformedBody: requestPayload,
-        };
-      }
+            url: ADAPTA_STREAM_URL,
+            headers,
+            transformedBody: requestPayload,
+          };
+        }
 
-      // Every retry came back empty: surface an honest error instead of a 200 with no
-      // content, which clients render as a silent "completed".
-      if (fullText.trim().length === 0) {
-        log?.warn?.("ADAPTA-WEB", "Adapta returned no text after retries — reporting 502");
-        return {
-          response: new Response(
-            JSON.stringify(buildErrorBody(502, "Adapta returned an empty reply")),
-            { status: 502, headers: { "Content-Type": "application/json" } }
-          ),
-          url: ADAPTA_STREAM_URL,
-          headers,
-          transformedBody: requestPayload,
-        };
-      }
+        const { content, toolCalls, finishReason } = buildAdaptaToolAwareResult(
+          fullText,
+          requestedTools,
+          "adp"
+        );
 
-      const { content, toolCalls, finishReason } = buildAdaptaToolAwareResult(
-        fullText,
-        requestedTools,
-        "adp"
-      );
-
-      // Buffer, parse, then replay. Adapta has no native tool calling: a tool-aware
-      // reply is a literal envelope inside the text. Streaming it straight through
-      // (what the tools-free path does) leaks the envelope to the client as visible
-      // assistant prose with finish_reason "stop" — it never becomes `tool_calls`, so
-      // the client sees a narration that executed nothing. Streaming clients get the
-      // parsed completion replayed as a terminal SSE event instead.
-      const bufferedJson = new Response(
-        JSON.stringify({
-          id: `chatcmpl-adp-${Date.now()}`,
-          object: "chat.completion",
-          created: Math.floor(Date.now() / 1000),
-          model,
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: toolCalls ? null : content,
-                ...(toolCalls ? { tool_calls: toolCalls } : {}),
+        // Buffer, parse, then replay. Adapta has no native tool calling: a tool-aware
+        // reply is a literal envelope inside the text. Streaming it straight through
+        // (what the tools-free path does) leaks the envelope to the client as visible
+        // assistant prose with finish_reason "stop" — it never becomes `tool_calls`, so
+        // the client sees a narration that executed nothing. Streaming clients get the
+        // parsed completion replayed as a terminal SSE event instead.
+        const bufferedJson = new Response(
+          JSON.stringify({
+            id: `chatcmpl-adp-${Date.now()}`,
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: toolCalls ? null : content,
+                  ...(toolCalls ? { tool_calls: toolCalls } : {}),
+                },
+                finish_reason: toolCalls ? finishReason : "stop",
               },
-              finish_reason: toolCalls ? finishReason : "stop",
-            },
-          ],
-          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
+            ],
+            usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+
+        return {
+          response: await buildToolModeResponse(bufferedJson, requestedTools, stream !== false, {
+            cid: `chatcmpl-adp-${Date.now()}`,
+            created: Math.floor(Date.now() / 1000),
+            model,
+            idSeed: "adp",
+          }),
+          url: ADAPTA_STREAM_URL,
+          headers,
+          transformedBody: requestPayload,
+        };
+      }
 
       return {
-        response: await buildToolModeResponse(bufferedJson, requestedTools, stream !== false, {
-          cid: `chatcmpl-adp-${Date.now()}`,
-          created: Math.floor(Date.now() / 1000),
-          model,
-          idSeed: "adp",
-        }),
+        response: new Response(
+          JSON.stringify({
+            id: `chatcmpl-adp-${Date.now()}`,
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: fullText },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        ),
         url: ADAPTA_STREAM_URL,
         headers,
         transformedBody: requestPayload,
       };
+    } finally {
+      if (!cleanupHandedOff) await cleanupUploadedImages();
     }
-
-    return {
-      response: new Response(
-        JSON.stringify({
-          id: `chatcmpl-adp-${Date.now()}`,
-          object: "chat.completion",
-          created: Math.floor(Date.now() / 1000),
-          model,
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: fullText },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      ),
-      url: ADAPTA_STREAM_URL,
-      headers,
-      transformedBody: requestPayload,
-    };
   }
 }
