@@ -13,6 +13,7 @@ import {
 } from "../../open-sse/config/providers/registry/adapta-web/imageModels.ts";
 import { getImageProvider, parseImageModel } from "../../open-sse/config/imageRegistry.ts";
 import { handleImageGeneration } from "../../open-sse/handlers/imageGeneration.ts";
+import { getStaticModelsForProvider } from "../../src/lib/providers/staticModels.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -105,6 +106,15 @@ test("dispatches adapta-web/gpt-image-2.5-sunburst through the image handler", a
 
   assert.equal(result.success, true);
   assert.equal(result.data.data[0].url, IMAGE_URL);
+});
+
+test("Adapta provider catalog exposes its image-generation models", () => {
+  const models = getStaticModelsForProvider("adapta-web") ?? [];
+  const imageModel = models.find((model) => model.id === "gpt-image-2.5-sunburst");
+  assert.ok(imageModel);
+  assert.equal(imageModel.apiFormat, "images-generations");
+  assert.deepEqual(imageModel.supportedEndpoints, ["images"]);
+  assert.ok(models.some((model) => model.id === "one-image"));
 });
 
 test("sends Adapta's image payload and returns the generated image URL", async () => {

@@ -96,15 +96,11 @@ test("another provider's synced rows keep the tip's body, whatever they declare"
 test("a synced row cannot turn on tools for a model the registry refuses them", async () => {
   await seedSynced("adapta-web", [{ id: "adapta-one", name: "One", supportsTools: true }]);
   const row = await catalogRow("adapta-web/adapta-one");
-  // Adapta now carries image attachments through its upload + analyzeImages flow, so
-  // its registry rows advertise vision.
+  // `adapta-one` is the text-only auto-select row (it routes to DeepSeek V4 Flash);
+  // the registry's vision-capable Adapta models advertise vision individually.
   assert.deepEqual(row.capabilities, {
     tool_calling: false,
     reasoning: true,
-    vision: true,
-    audio_input: false,
-    video_input: false,
-    file_input: false,
   });
 });
 

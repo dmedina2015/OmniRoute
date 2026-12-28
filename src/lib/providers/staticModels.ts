@@ -207,14 +207,16 @@ export function getStaticModelsForProvider(provider: string): LocalCatalogModel[
   }
 
   // Image / video: only fold into the provider specialty list for *media-only*
-  // providers (no chat registry models). Chat+image providers (openai, lmarena,
-  // xai, …) keep image rows exclusively in IMAGE_PROVIDERS so the provider page
-  // chat catalog is not polluted with flux-* / dalle ids.
+  // providers (no chat registry models) unless the image registry explicitly opts
+  // in (e.g. Adapta, whose provider page shows generation models beside chat
+  // models). Other chat+image providers keep image rows exclusively in
+  // IMAGE_PROVIDERS so their provider page chat catalog is not polluted with
+  // flux-* / dalle ids.
   const chatRegistry = getModelsByProviderId(provider);
   const hasChatRegistry = Array.isArray(chatRegistry) && chatRegistry.length > 0;
 
   const imageProvider = getImageProvider(provider);
-  if (imageProvider && !hasChatRegistry) {
+  if (imageProvider && (!hasChatRegistry || imageProvider.exposeInProviderCatalog)) {
     appendModels(imageProvider.models, {
       apiFormat: "images-generations",
       supportedEndpoints: ["images"],

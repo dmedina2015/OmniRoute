@@ -86,6 +86,62 @@ test("legacy ids stay routable as aliases of adapta-one, without their own catal
   }
 });
 
+test("only image-capable Adapta models advertise supportsVision", () => {
+  const visionIds = adapta_webProvider.models
+    .filter((model) => model.supportsVision === true)
+    .map((model) => model.id)
+    .sort();
+  assert.deepEqual(visionIds, [
+    "adapta-claude-5-5-haiku",
+    "adapta-claude-5-5-sonnet",
+    "adapta-claude-5-sonnet",
+    "adapta-deepseek-v4-1-flash-1017",
+    "adapta-gemini-3-1-pro-preview",
+    "adapta-gemini-3-7-flash",
+    "adapta-gemini-3-8-flash",
+    "adapta-gemini-4-hydrogen",
+    "adapta-gemini-helium",
+    "adapta-glm-5-3-flash",
+    "adapta-glm-5-3-flashx-legal",
+    "adapta-gpt-6-luna",
+    "adapta-grok-43",
+    "adapta-grok-45",
+    "adapta-kimi-k2-6",
+    "adapta-kimi-k2-7-code",
+    "adapta-longcat-2-5",
+    "adapta-mimo-v2-6-flash",
+    "adapta-mimo-v2-6-pro",
+    "adapta-minimax-m3",
+    "adapta-minimax-m3-1-flash",
+    "adapta-mistral-large-4",
+    "adapta-muse-ember-1-1",
+    "adapta-muse-spark-1-3",
+    "adapta-one-pro",
+    "adapta-one-superfast",
+    "adapta-qwen-3-7-plus",
+    "adapta-qwen-3-8-27b",
+    "adapta-qwen-3-8-flash",
+    "adapta-sonar-pro",
+    "adapta-tencent-hy4",
+    "adapta-tencent-hy4-flash",
+  ]);
+  for (const id of [
+    "adapta-one",
+    "adapta-deepseek-v4-flash-updated",
+    "adapta-deepseek-v4-pro-0813",
+    "adapta-glm-5-2",
+    "adapta-minimax-m2-7",
+    "adapta-minimax-m2-7-highspeed",
+    "adapta-nvidia-nemotron-super",
+  ]) {
+    assert.notEqual(
+      adapta_webProvider.models.find((model) => model.id === id)?.supportsVision,
+      true,
+      id
+    );
+  }
+});
+
 test("a catalog id sends its key in modelAi with the chat ids the body needs", async () => {
   const bodies = stubUpstream(TEXT_THEN_FINISH);
   const result = await run("adapta-claude-5-5-sonnet", true, "catalog-id-cookie", [

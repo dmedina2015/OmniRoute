@@ -20,6 +20,7 @@ import type { RegistryEntry } from "../../shared.ts";
 //
 // `adapta-one` is Adapta's own opaque model: no vendor publishes limits for it,
 // so it keeps a deliberately conservative 128k / 32k rather than an invented 1M.
+// Vision flags follow the underlying model's input modalities (text + image).
 const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-one",
@@ -38,8 +39,25 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
     ],
   },
   {
+    id: "adapta-one-pro",
+    name: "ONE Pro (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "adapta-one-superfast",
+    name: "ONE Superfast (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 192000,
+    maxOutputTokens: 64000,
+  },
+  {
     id: "adapta-gpt-6-luna",
     name: "GPT-6 Luna (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1050000,
     maxOutputTokens: 128000,
@@ -47,6 +65,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-claude-5-5-haiku",
     name: "Claude 5.5 Haiku (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 128000,
@@ -54,6 +73,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-claude-5-5-sonnet",
     name: "Claude 5.5 Sonnet (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 128000,
@@ -61,13 +81,31 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-claude-5-sonnet",
     name: "Claude 5 Sonnet (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 128000,
   },
   {
+    id: "adapta-gemini-helium",
+    name: "Gemini Helium (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "adapta-gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+  },
+  {
     id: "adapta-gemini-3-8-flash",
     name: "Gemini 3.8 Flash (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 65536,
@@ -75,6 +113,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-gemini-3-7-flash",
     name: "Gemini 3.7 Flash (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 65536,
@@ -82,6 +121,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-gemini-3-1-pro-preview",
     name: "Gemini 3.1 Pro (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 65536,
@@ -89,6 +129,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-deepseek-v4-1-flash-1017",
     name: "DeepSeek V4.1 Flash - 1017 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 393216,
@@ -112,6 +153,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-kimi-k2-7-code",
     name: "Kimi K2.7 Code (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 262144,
     maxOutputTokens: 32768,
@@ -119,6 +161,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-kimi-k2-6",
     name: "Kimi K2.6 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 262144,
     maxOutputTokens: 32768,
@@ -156,6 +199,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-qwen-3-8-27b",
     name: "Qwen 3.8 27B (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 131072,
@@ -163,6 +207,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-qwen-3-8-flash",
     name: "Qwen 3.8 Flash (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 131072,
@@ -170,6 +215,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-qwen-3-7-plus",
     name: "Qwen 3.7 Plus (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 65536,
@@ -177,6 +223,15 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-glm-5-3-flash",
     name: "GLM 5.3 Flash (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1000000,
+    maxOutputTokens: 131072,
+  },
+  {
+    id: "adapta-glm-5-3-flashx-legal",
+    name: "GLM 5.3 FlashX Legal (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 131072,
@@ -193,6 +248,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
     // conservative client-side cap rather than an invented vendor claim.
     id: "adapta-grok-43",
     name: "Grok 4.3 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1000000,
     maxOutputTokens: 32768,
@@ -202,6 +258,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
     // toward the same window).
     id: "adapta-grok-45",
     name: "Grok 4.5 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 500000,
     maxOutputTokens: 32768,
@@ -209,6 +266,63 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-muse-spark-1-3",
     name: "Muse Spark 1.3 (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 131072,
+  },
+  {
+    id: "adapta-muse-ember-1-1",
+    name: "Muse Ember 1.1 (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 524288,
+  },
+  {
+    id: "adapta-mimo-v2-6-pro",
+    name: "MiMo V2.6 Pro (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 131072,
+  },
+  {
+    id: "adapta-mimo-v2-6-flash",
+    name: "MiMo V2.6 Flash (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 131072,
+  },
+  {
+    id: "adapta-mistral-large-4",
+    name: "Mistral Large 4 (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 524288,
+    maxOutputTokens: 262144,
+  },
+  {
+    id: "adapta-tencent-hy4",
+    name: "Tencent HY4 (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "adapta-tencent-hy4-flash",
+    name: "Tencent HY4 Flash (via Adapta)",
+    supportsVision: true,
+    toolCalling: false,
+    contextLength: 1048576,
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "adapta-longcat-2-5",
+    name: "LongCat 2.5 (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 1048576,
     maxOutputTokens: 131072,
@@ -216,6 +330,7 @@ const ADAPTA_MODEL_CATALOG: RegistryEntry["models"] = [
   {
     id: "adapta-sonar-pro",
     name: "Perplexity (via Adapta)",
+    supportsVision: true,
     toolCalling: false,
     contextLength: 200000,
     maxOutputTokens: 8192,
@@ -239,7 +354,5 @@ export const adapta_webProvider: RegistryEntry = {
   baseUrl: "https://agent.adapta.one/api/chat/stream/v1",
   authType: "apikey",
   authHeader: "bearer",
-  // Adapta's harness exposes analyzeImages to its chat models; images are uploaded
-  // and attached as `file` parts by the executor.
-  models: ADAPTA_MODEL_CATALOG.map((model) => ({ ...model, supportsVision: true })),
+  models: ADAPTA_MODEL_CATALOG,
 };
